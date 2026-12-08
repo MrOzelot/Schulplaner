@@ -26,8 +26,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -119,11 +119,21 @@ fun TimetableScreen(
     val targets = remember { mutableStateMapOf<Slot, Rect>() }
     var pendingReplace by remember { mutableStateOf<Pair<Slot, Subject>?>(null) }
     var menuSlot by remember { mutableStateOf<Slot?>(null) }
+    var panelRect by remember { mutableStateOf(Rect.Zero) }
 
     val periods = Schedule.periods(lessons, times)
     val timeOf = times.associateBy { it.period }
     val monday = Dates.monday(selected)
-    val hover = if (dragSubject != null) targets.entries.firstOrNull { it.value.contains(dragPos) }?.key else null
+    // Nur Stunden, die gerade sichtbar sind, und nicht hinter dem Fächer-Fenster.
+    fun hitTest(pos: Offset): Slot? {
+        if (panelRect.contains(pos)) return null
+        val mon = Dates.monday(selected)
+        return targets.entries.firstOrNull { (slot, rect) ->
+            val visible = if (mode == 0) slot.date == selected else slot.date >= mon && slot.date <= mon.plusDays(4)
+            visible && rect.contains(pos)
+        }?.key
+    }
+    val hover = if (dragSubject != null) hitTest(dragPos) else null
 
     fun info(slot: Slot): SlotInfo {
         val change = Schedule.changeAt(slot.date, slot.period, changes)
@@ -157,14 +167,14 @@ fun TimetableScreen(
             }
             Segmented(listOf("Tag", "Woche"), mode, { mode = it }, Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { selected = selected.minusWeeks(1) }) { Icon(Icons.Default.KeyboardArrowLeft, "Woche zurück") }
+                IconButton(onClick = { selected = selected.minusWeeks(1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Woche zurück") }
                 Text(
                     "KW ${Dates.isoWeek(monday)} · ${monday.dayOfMonth}.–${monday.plusDays(4).dayOfMonth}. ${Dates.short(monday.plusDays(4)).substringAfterLast(' ')}",
                     modifier = Modifier.weight(1f).clickable { selected = defaultDay },
                     fontSize = 14.sp, color = Muted, fontWeight = FontWeight.Medium,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
-                IconButton(onClick = { selected = selected.plusWeeks(1) }) { Icon(Icons.Default.KeyboardArrowRight, "Woche vor") }
+                IconButton(onClick = { selected = selected.plusWeeks(1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Woche vor") }
             }
 
             if (periods.isEmpty()) {
@@ -222,13 +232,14 @@ fun TimetableScreen(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .shadow(16.dp, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(Color.White)
+                    .onGloballyPositioned { panelRect = it.boundsInRoot() }
                     .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(Modifier.align(Alignment.CenterHorizontally).size(40.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(Border))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Fach in eine Stunde ziehen", fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { panelOpen = false }) { Text("Fertig", color = Ink) }
+                    TextButton(onClick = { panelOpen = false; panelRect = Rect.Zero }) { Text("Fertig", color = Ink) }
                 }
                 Text("Lange auf eine Stunde drücken: als ausgefallen markieren.", fontSize = 13.sp, color = Muted)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -239,12 +250,12 @@ fun TimetableScreen(
                             Modifier.height(44.dp).clip(RoundedCornerShape(50))
                                 .then(if (dragging) Modifier.dashedBorder(Border, 22.dp) else Modifier.border(1.5.dp, Border, RoundedCornerShape(50)))
                                 .onGloballyPositioned { origin = it.positionInRoot() }
-                                .pointerInput(s.id) {
+                                .pointerInput(s.id, mode, selected) {
                                     detectDragGestures(
                                         onDragStart = { o -> dragSubject = s; dragPos = origin + o },
                                         onDrag = { change, amount -> change.consume(); dragPos += amount },
                                         onDragEnd = {
-                                            val hit = targets.entries.firstOrNull { it.value.contains(dragPos) }?.key
+                                            val hit = hitTest(dragPos)
                                             if (hit != null) pendingReplace = hit to s
                                             dragSubject = null
                                         },
